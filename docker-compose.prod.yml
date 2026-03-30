@@ -26,11 +26,19 @@ x-api-worker-env: &api-worker-env
   NO_PROXY: localhost,127.0.0.1,milvus,graph,minio,milvus-etcd,etcd,minio,mineru,paddlex,sandbox-provisioner,api.siliconflow.cn
   no_proxy: localhost,127.0.0.1,milvus,graph,minio,milvus-etcd,etcd,minio,mineru,paddlex,sandbox-provisioner,api.siliconflow.cn
 
+x-hub-build-args-api: &hub-build-args-api
+  PYTHON_IMAGE: ${DOCKER_PYTHON_IMAGE:-docker.1ms.run/library/python:3.12-slim}
+  NODE_IMAGE: ${DOCKER_NODE_IMAGE:-docker.1ms.run/library/node:20-slim}
+  APT_USE_TSINGHUA: ${APT_USE_TSINGHUA:-0}
+  UV_LOCK_REWRITE_TO_OFFICIAL_PYPI: ${UV_LOCK_REWRITE_TO_OFFICIAL_PYPI:-1}
+
 services:
   api:
     build:
       context: .
       dockerfile: docker/api.Dockerfile
+      args:
+        <<: *hub-build-args-api
     image: yuxi-api:0.6.prod
     container_name: api-prod
     working_dir: /app
@@ -61,6 +69,8 @@ services:
         condition: service_healthy
       minio:
         condition: service_healthy
+      graph:
+        condition: service_healthy
       sandbox-provisioner:
         condition: service_healthy
 
@@ -68,6 +78,8 @@ services:
     build:
       context: .
       dockerfile: docker/api.Dockerfile
+      args:
+        <<: *hub-build-args-api
     image: yuxi-api:0.6.prod
     container_name: worker-prod
     working_dir: /app
@@ -90,6 +102,8 @@ services:
         condition: service_healthy
       minio:
         condition: service_healthy
+      graph:
+        condition: service_healthy
       sandbox-provisioner:
         condition: service_healthy
 
@@ -97,6 +111,8 @@ services:
     build:
       context: ./docker/sandbox_provisioner
       dockerfile: Dockerfile
+      args:
+        PYTHON_IMAGE: ${DOCKER_PYTHON_IMAGE:-docker.1ms.run/library/python:3.12-slim}
     container_name: sandbox-provisioner
     volumes:
       - ./saves:/app/saves
@@ -143,6 +159,9 @@ services:
       context: .
       dockerfile: docker/web.Dockerfile
       target: production
+      args:
+        NODE_IMAGE: ${DOCKER_NODE_ALPINE_IMAGE:-docker.1ms.run/library/node:20-alpine}
+        NGINX_IMAGE: ${DOCKER_NGINX_IMAGE:-docker.1ms.run/library/nginx:alpine}
     image: yuxi-web:0.6.prod
     container_name: web-prod
     ports:

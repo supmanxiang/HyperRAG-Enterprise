@@ -1,4 +1,5 @@
 import os
+import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Any
@@ -161,24 +162,43 @@ class Neo4jConnectionManager:
         self._connect()
 
     def _connect(self):
-        """建立 Neo4j 连接"""
+        """建立 Neo4j 连接（Docker / --reload 子进程启动时 Neo4j 可能晚几秒才接受 Bolt，故带重试）"""
         if self.driver and self._is_connected():
             return
 
         uri = os.environ.get("NEO4J_URI", "bolt://localhost:7687")
         username = os.environ.get("NEO4J_USERNAME", "neo4j")
         password = os.environ.get("NEO4J_PASSWORD", "0123456789")
+        max_attempts = int(os.environ.get("NEO4J_CONNECT_RETRIES", "45"))
+        delay_sec = float(os.environ.get("NEO4J_CONNECT_RETRY_DELAY", "2"))
 
-        try:
-            self.driver = GD.driver(uri, auth=(username, password))
-            # 测试连接
-            with self.driver.session() as session:
-                session.run("RETURN 1")
-            self.status = "open"
-            logger.info("Successfully connected to Neo4j")
-        except Exception as e:
-            logger.error(f"Failed to connect to Neo4j: {e}")
-            raise
+        last_exc: Exception | None = None
+        for attempt in range(1, max_attempts + 1):
+            try:
+                self.driver = GD.driver(uri, auth=(username, password))
+                with self.driver.session() as session:
+                    session.run("RETURN 1")
+                self.status = "open"
+                logger.info("Successfully connected to Neo4j")
+                return
+            except Exception as e:
+                last_exc = e
+                if self.driver:
+                    try:
+                        self.driver.close()
+                    except Exception:
+                        pass
+                    self.driver = None
+                logger.warning(
+                    "Neo4j connection attempt %s/%s failed: %s",
+                    attempt,
+                    max_attempts,
+                    e,
+                )
+                if attempt < max_attempts:
+                    time.sleep(delay_sec)
+        logger.error("Failed to connect to Neo4j after %s attempts", max_attempts)
+        raise last_exc  # type: ignore[misc]
 
     def _is_connected(self) -> bool:
         """检查连接是否有效"""

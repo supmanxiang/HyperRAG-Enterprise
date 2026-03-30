@@ -35,11 +35,20 @@ x-api-worker-env: &api-worker-env
   NO_PROXY: localhost,127.0.0.1,milvus,graph,minio,milvus-etcd-dev,etcd,mineru,paddlex,sandbox-provisioner,api.siliconflow.cn
   no_proxy: localhost,127.0.0.1,milvus,graph,minio,milvus-etcd-dev,etcd,mineru,paddlex,sandbox-provisioner,api.siliconflow.cn
 
+# 构建时基础镜像：默认经 docker.1ms.run 拉取 Hub，避免 auth.docker.io 被重置。可直连 Hub 时在 .env 设置 DOCKER_PYTHON_IMAGE=python:3.12-slim、DOCKER_NODE_IMAGE=node:20-slim。
+x-hub-build-args-api: &hub-build-args-api
+  PYTHON_IMAGE: ${DOCKER_PYTHON_IMAGE:-docker.1ms.run/library/python:3.12-slim}
+  NODE_IMAGE: ${DOCKER_NODE_IMAGE:-docker.1ms.run/library/node:20-slim}
+  APT_USE_TSINGHUA: ${APT_USE_TSINGHUA:-0}
+  UV_LOCK_REWRITE_TO_OFFICIAL_PYPI: ${UV_LOCK_REWRITE_TO_OFFICIAL_PYPI:-1}
+
 services:
   api:
     build:
       context: .
       dockerfile: docker/api.Dockerfile
+      args:
+        <<: *hub-build-args-api
     image: yuxi-api:0.6.dev
     container_name: api-dev
     working_dir: /app
@@ -79,6 +88,8 @@ services:
         condition: service_healthy
       minio:
         condition: service_healthy
+      graph:
+        condition: service_healthy
       sandbox-provisioner:
         condition: service_healthy
 
@@ -86,6 +97,8 @@ services:
     build:
       context: .
       dockerfile: docker/api.Dockerfile
+      args:
+        <<: *hub-build-args-api
     image: yuxi-api:0.6.dev
     container_name: worker-dev
     working_dir: /app
@@ -117,6 +130,8 @@ services:
         condition: service_healthy
       minio:
         condition: service_healthy
+      graph:
+        condition: service_healthy
       sandbox-provisioner:
         condition: service_healthy
 
@@ -124,6 +139,8 @@ services:
     build:
       context: ./docker/sandbox_provisioner
       dockerfile: Dockerfile
+      args:
+        PYTHON_IMAGE: ${DOCKER_PYTHON_IMAGE:-docker.1ms.run/library/python:3.12-slim}
     image: yuxi-sandbox-provisioner:0.6.dev
     container_name: sandbox-provisioner
     volumes:
@@ -177,6 +194,9 @@ services:
       context: .
       dockerfile: docker/web.Dockerfile
       target: development
+      args:
+        NODE_IMAGE: ${DOCKER_NODE_ALPINE_IMAGE:-docker.1ms.run/library/node:20-alpine}
+        NGINX_IMAGE: ${DOCKER_NGINX_IMAGE:-docker.1ms.run/library/nginx:alpine}
     image: yuxi-web:0.6.dev
     container_name: web-dev
     volumes:
@@ -187,11 +207,13 @@ services:
     ports:
       - "5173:5173"
     depends_on:
-      - api
+      api:
+        condition: service_healthy
     networks:
       - app-network
     environment:
       - NODE_ENV=development
+      - RUNNING_IN_DOCKER=true
       - VITE_API_URL=http://api:5050
       - VITE_USE_RUNS_API=${VITE_USE_RUNS_API:-false}
       - VITE_LITE_MODE=${LITE_MODE:-}
@@ -213,7 +235,8 @@ services:
       interval: 20s
       timeout: 10s
       retries: 5
-      start_period: 30s
+      # 冷启动 Neo4j 常见需 40～60s 才开放 Bolt，过短会导致 api 在 graph 仍「假健康」或未就绪时连接失败
+      start_period: 90s
     environment:
       - NEO4J_AUTH=${NEO4J_USERNAME:-neo4j}/${NEO4J_PASSWORD:-0123456789}
       - NEO4J_server_bolt_listen__address=0.0.0.0:7687
